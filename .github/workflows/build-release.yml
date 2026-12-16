@@ -1,0 +1,188 @@
+name: Cross-Platform Build & Latest Release
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional tag to publish as Latest Release (e.g. v1.0.0)'
+        required: false
+        default: 'v1.0.0'
+      publish_release:
+        description: 'Create/update Latest GitHub Release'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x64
+            os: windows-latest
+            archive_ext: zip
+          - name: linux-x64
+            os: ubuntu-24.04
+            archive_ext: tar.gz
+          - name: linux-arm64
+            os: ubuntu-24.04-arm
+            archive_ext: tar.gz
+          - name: macos-arm64
+            os: macos-14
+            archive_ext: tar.gz
+
+    steps:
+      - name: Checkout MedAI
+        uses: actions/checkout@v4
+
+      - name: Checkout Inference Backend (codeboxqc/libinfer or llama.cpp fallback)
+        shell: bash
+        env:
+          LIBINFER_TOKEN: ${{ secrets.LIBINFER_PAT != '' && secrets.LIBINFER_PAT || github.token }}
+        run: |
+          mkdir -p external
+          if git clone --depth 1 --recurse-submodules "https://x-access-token:${LIBINFER_TOKEN}@github.com/codeboxqc/libinfer.git" external/libinfer; then
+            echo "MEDAI_BACKEND_CMAKE=-DMEDAI_LIBINFER_DIR=${GITHUB_WORKSPACE}/external/libinfer" >> "$GITHUB_ENV"
+          else
+            echo "codeboxqc/libinfer not accessible with current token; falling back to ggml-org/llama.cpp in-memory C API"
+            rm -rf external/libinfer
+            git clone --depth 1 https://github.com/ggml-org/llama.cpp.git external/llama.cpp
+            echo "MEDAI_BACKEND_CMAKE=-DMEDAI_LLAMACPP_DIR=${GITHUB_WORKSPACE}/external/llama.cpp" >> "$GITHUB_ENV"
+          fi
+
+      - name: Install System Dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential cmake ninja-build pkg-config curl git \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev \
+            libxi-dev libxss-dev libwayland-dev libxkbcommon-dev libdrm-dev \
+            libgbm-dev libgl1-mesa-dev libegl1-mesa-dev libdbus-1-dev \
+            libfreetype-dev libharfbuzz-dev libfontconfig1-dev
+
+      - name: Install Dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install cmake ninja pkg-config sdl3 sdl3_ttf
+
+      - name: Build SDL3 & SDL3_ttf from Source (Windows & Linux)
+        if: runner.os != 'macOS'
+        shell: bash
+        run: |
+          mkdir -p deps_src deps_prefix
+          git clone --depth 1 --branch release-3.2.x https://github.com/libsdl-org/SDL.git deps_src/SDL3 || \
+            git clone --depth 1 https://github.com/libsdl-org/SDL.git deps_src/SDL3
+          cmake -S deps_src/SDL3 -B deps_src/SDL3/build -GNinja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=ON \
+            -DSDL_TESTS=OFF \
+            -DSDL_EXAMPLES=OFF \
+            -DCMAKE_INSTALL_PREFIX="${GITHUB_WORKSPACE}/deps_prefix"
+          cmake --build deps_src/SDL3/build -j
+          cmake --install deps_src/SDL3/build
+
+          git clone --depth 1 --branch release-3.2.x https://github.com/libsdl-org/SDL_ttf.git deps_src/SDL3_ttf || \
+            git clone --depth 1 https://github.com/libsdl-org/SDL_ttf.git deps_src/SDL3_ttf
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            bash deps_src/SDL3_ttf/external/download.sh || true
+            VENDORED_FLAG="-DSDLTTF_VENDORED=ON"
+          else
+            VENDORED_FLAG="-DSDLTTF_VENDORED=OFF"
+          fi
+          cmake -S deps_src/SDL3_ttf -B deps_src/SDL3_ttf/build -GNinja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=ON \
+            -DSDLTTF_SAMPLES=OFF \
+            ${VENDORED_FLAG} \
+            -DCMAKE_PREFIX_PATH="${GITHUB_WORKSPACE}/deps_prefix" \
+            -DCMAKE_INSTALL_PREFIX="${GITHUB_WORKSPACE}/deps_prefix"
+          cmake --build deps_src/SDL3_ttf/build -j
+          cmake --install deps_src/SDL3_ttf/build
+          echo "CMAKE_DEPS_PREFIX=-DCMAKE_PREFIX_PATH=${GITHUB_WORKSPACE}/deps_prefix" >> "$GITHUB_ENV"
+
+      - name: Configure & Build MedAI
+        shell: bash
+        run: |
+          cmake -S . -B build -GNinja \
+            -DCMAKE_BUILD_TYPE=Release \
+            ${CMAKE_DEPS_PREFIX:-} \
+            ${MEDAI_BACKEND_CMAKE}
+          cmake --build build --config Release -j
+          cmake --install build --config Release --prefix "${GITHUB_WORKSPACE}/dist/MedAI-${{ matrix.name }}"
+
+      - name: Bundle Runtime Libraries & Verify Portable Folder Layout
+        shell: bash
+        run: |
+          DIST_DIR="${GITHUB_WORKSPACE}/dist/MedAI-${{ matrix.name }}"
+          mkdir -p "${DIST_DIR}/models" "${DIST_DIR}/config"
+          cp -f config/settings.json "${DIST_DIR}/config/settings.json"
+          cp -f models/.gitkeep "${DIST_DIR}/models/README.txt"
+          cp -f README.md "${DIST_DIR}/README.md"
+
+          if [ -d "${GITHUB_WORKSPACE}/deps_prefix" ]; then
+            find "${GITHUB_WORKSPACE}/deps_prefix" \( -name "*.dll" -o -name "libSDL3*.so*" -o -name "libSDL3*.dylib" \) \
+              -exec cp -P {} "${DIST_DIR}/" \; || true
+          fi
+          ls -la "${DIST_DIR}"
+
+      - name: Package Portable Archive
+        shell: bash
+        run: |
+          mkdir -p artifacts
+          cd dist
+          if [ "${{ matrix.archive_ext }}" = "zip" ]; then
+            7z a -tzip "${GITHUB_WORKSPACE}/artifacts/MedAI-${{ matrix.name }}.zip" "MedAI-${{ matrix.name }}"
+          else
+            tar -czf "${GITHUB_WORKSPACE}/artifacts/MedAI-${{ matrix.name }}.tar.gz" "MedAI-${{ matrix.name }}"
+          fi
+
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MedAI-${{ matrix.name }}
+          path: artifacts/MedAI-${{ matrix.name }}.${{ matrix.archive_ext }}
+
+  release:
+    name: Publish Latest GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout MedAI
+        uses: actions/checkout@v4
+
+      - name: Download All Platform Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release_assets
+          merge-multiple: true
+
+      - name: Determine Release Tag
+        id: tag
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            echo "name=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+          else
+            echo "name=${{ inputs.release_tag || 'v1.0.0' }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create or Update Latest Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.name }}
+          name: MedAI ${{ steps.tag.outputs.name }}
+          make_latest: true
+          generate_release_notes: true
+          files: release_assets/*

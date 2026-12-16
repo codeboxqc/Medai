@@ -1,0 +1,10 @@
+{
+  "theme": "Graphite",
+  "accent_index": 0,
+  "last_model": "",
+  "context_size": 4096,
+  "gpu_layers": 99,
+  "threads": 6,
+  "temperature": 0.35,
+  "max_tokens": 1024
+}
