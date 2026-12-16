@@ -45,6 +45,41 @@ struct EngineTelemetry {
     std::string activeBackend;
 };
 
+struct HardwareReport {
+    std::string cpuName = "CPU";
+    std::string cpuIsa = "Standard";
+    uint32_t physicalCores = 0;
+    uint32_t perfCores = 0;
+    uint32_t logicalThreads = 0;
+    uint64_t ramTotalBytes = 0;
+    uint64_t ramAvailableBytes = 0;
+    uint32_t gpuCount = 0;
+    std::string primaryGpuName = "None";
+    std::string primaryBackend = "CPU";
+    uint64_t vramTotalBytes = 0;
+    uint64_t vramFreeBytes = 0;
+    bool supportsMmap = true;
+    bool supportsGpuOffload = false;
+};
+
+struct GgufFitPlan {
+    bool valid = false;
+    bool canLoad = false;
+    bool fitsFullGpu = false;
+    bool fitsHybrid = false;
+    bool fitsCpu = false;
+    std::string architecture;
+    std::string quantName;
+    uint32_t nLayer = 0;
+    uint32_t recommendedCtx = 0;
+    int32_t recommendedGpuLayers = 0;
+    uint64_t fileSizeBytes = 0;
+    uint64_t estKvCacheBytes = 0;
+    uint64_t estRamRequiredBytes = 0;
+    uint64_t estVramRequiredBytes = 0;
+    std::string reason;
+};
+
 struct EnginePollUpdate {
     EngineState state = EngineState::Unloaded;
     float loadProgress = 0.0f;
@@ -74,6 +109,14 @@ public:
                               const std::string& systemPrompt = "", bool showThinking = false);
     void requestStop();
     void updateThreads(int threads);
+
+    bool saveKvCheckpoint(const std::string& filepath);
+    bool loadKvCheckpoint(const std::string& filepath,
+                          const std::vector<ChatTurn>& matchingTurns,
+                          const std::string& matchingSystemPrompt);
+
+    HardwareReport queryHardwareReport() const;
+    GgufFitPlan inspectModelFit(const std::string& modelPath, int requestedCtx) const;
 
     EnginePollUpdate poll();
 

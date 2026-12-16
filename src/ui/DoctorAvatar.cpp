@@ -44,7 +44,7 @@ void DoctorAvatar::update(float dtSeconds, DoctorState state, float loadProgress
 
 void DoctorAvatar::render(SDL_Renderer* r, const SDL_FRect& bounds,
                           const ThemePalette& theme, SystemFontManager& fonts, float scale,
-                          DomainIcon domain) {
+                          DomainIcon domain, const std::string& specialistTitle) {
     // Card container
     draw::fillRoundedRect(r, bounds, 16.0f * scale, theme.bgCard);
     draw::strokeRoundedRect(r, bounds, 16.0f * scale, 1.0f, theme.border);
@@ -107,7 +107,7 @@ void DoctorAvatar::render(SDL_Renderer* r, const SDL_FRect& bounds,
                 draw::fillCircle(r, cx + rx, cy + ry, 4.5f * s, stateAccent, 14);
             }
             draw::fillCircle(r, cx, cy, 11.0f * s, stateAccent, 24);
-        } else {
+        } else if (domain == DomainIcon::MegaScience) {
             // Animated MegaScience: rotating DNA double helix & molecular nodes
             for (int i = 0; i < 12; ++i) {
                 float yOff = (i - 5.5f) * 10.0f * s;
@@ -119,13 +119,52 @@ void DoctorAvatar::render(SDL_Renderer* r, const SDL_FRect& bounds,
                 draw::fillCircle(r, x1, cy + yOff, 4.0f * s, stateAccent, 12);
                 draw::fillCircle(r, x2, cy + yOff, 4.0f * s, withAlpha(theme.textPrimary, 210), 12);
             }
+        } else if (domain == DomainIcon::Code) {
+            // Animated Code Specialist: terminal frame + pulsing syntax/matrix bars
+            SDL_FRect term{cx - 56.0f * s, cy - 42.0f * s, 112.0f * s, 84.0f * s};
+            draw::fillRoundedRect(r, term, 10.0f * s, theme.bgPrimary);
+            draw::strokeRoundedRect(r, term, 10.0f * s, 1.8f * s, stateAccent);
+            draw::fillCircle(r, term.x + 12.0f * s, term.y + 11.0f * s, 3.0f * s, theme.statusErr, 10);
+            draw::fillCircle(r, term.x + 22.0f * s, term.y + 11.0f * s, 3.0f * s, theme.statusWarn, 10);
+            draw::fillCircle(r, term.x + 32.0f * s, term.y + 11.0f * s, 3.0f * s, theme.statusOk, 10);
+            for (int row = 0; row < 5; ++row) {
+                float animW = (28.0f + 46.0f * (0.5f + 0.5f * std::sin(time_ * 2.8f * speed + row * 1.3f))) * s;
+                float indent = ((row % 2 == 1) ? 14.0f : 0.0f) * s;
+                SDL_Color barC = (row % 2 == 0) ? stateAccent : withAlpha(theme.textSecondary, 180);
+                draw::fillRoundedRect(r, {term.x + 12.0f * s + indent, term.y + 24.0f * s + row * 11.0f * s, animW, 5.0f * s},
+                                      2.5f * s, barC);
+            }
+        } else {
+            // Animated Neural / Custom Specialist: 8-node interconnected neural constellation
+            SDL_FPoint nodes[8];
+            for (int n = 0; n < 8; ++n) {
+                float ang = time_ * 0.7f * speed + n * 0.785398f;
+                float rad = (44.0f + 10.0f * std::sin(time_ * 2.2f + n * 1.5f)) * s;
+                nodes[n] = {cx + std::cos(ang) * rad, cy + std::sin(ang) * rad};
+            }
+            for (int n = 0; n < 8; ++n) {
+                SDL_FPoint nxt = nodes[(n + 1) % 8];
+                draw::fillQuad(r, nodes[n], {nodes[n].x + 1.5f, nodes[n].y + 1.5f},
+                               {nxt.x + 1.5f, nxt.y + 1.5f}, nxt,
+                               withAlpha(stateAccent, 95), withAlpha(stateAccent, 95),
+                               withAlpha(stateAccent, 95), withAlpha(stateAccent, 95));
+                draw::fillQuad(r, {cx, cy}, {cx + 1.2f, cy + 1.2f},
+                               {nodes[n].x + 1.2f, nodes[n].y + 1.2f}, nodes[n],
+                               withAlpha(stateAccent, 120), withAlpha(stateAccent, 60),
+                               withAlpha(stateAccent, 60), withAlpha(stateAccent, 120));
+            }
+            for (int n = 0; n < 8; ++n) {
+                draw::fillCircle(r, nodes[n].x, nodes[n].y, 4.5f * s, stateAccent, 14);
+            }
+            draw::fillCircle(r, cx, cy, 12.0f * s, stateAccent, 22);
         }
 
         float footerY = bounds.y + bounds.h - 48.0f * scale;
         draw::fillRect(r, {bounds.x + 12.0f * scale, footerY, bounds.w - 24.0f * scale, 1.0f}, theme.border);
-        const char* domLabel = (domain == DomainIcon::Math) ? "Math AI · Ready"
-                             : (domain == DomainIcon::Physics) ? "Physics AI · Ready"
-                             : "MegaScience AI · Ready";
+        std::string readyText = specialistTitle.empty()
+            ? std::string(domainIconName(domain)) + " AI · Ready"
+            : (specialistTitle + " · Ready");
+        const char* domLabel = readyText.c_str();
         if (state_ == DoctorState::Thinking) domLabel = "Reasoning...";
         else if (state_ == DoctorState::Responding) domLabel = "Streaming Answer...";
         float dotX = bounds.x + 20.0f * scale;

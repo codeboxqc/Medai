@@ -277,6 +277,16 @@ void TextComposer::render(SDL_Renderer* r, const SDL_FRect& bounds,
         chipLabels[1] = "+ Mechanism";
         chipLabels[2] = "+ Compare Concepts";
         chipLabels[3] = "+ Research Notes";
+    } else if (domain_ == DomainIcon::Code) {
+        chipLabels[0] = "+ Code Review";
+        chipLabels[1] = "+ Fix Bug";
+        chipLabels[2] = "+ Optimize";
+        chipLabels[3] = "+ Architecture";
+    } else if (domain_ == DomainIcon::Neural) {
+        chipLabels[0] = "+ Deep Analysis";
+        chipLabels[1] = "+ Summarize";
+        chipLabels[2] = "+ Step-by-Step";
+        chipLabels[3] = "+ Brainstorm";
     }
     float chipX = bounds.x;
     float chipY = bounds.y;

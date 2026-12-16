@@ -1,5 +1,6 @@
 #include "ai/InferenceEngine.hpp"
 #include "core/PathUtf8.hpp"
+#include "core/SystemMonitor.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -251,6 +252,135 @@ void InferenceEngine::updateThreads(int threads) {
         }
     }
 #endif
+}
+
+bool InferenceEngine::saveKvCheckpoint(const std::string& filepath) {
+    if (filepath.empty() || state_.load(std::memory_order_acquire) != EngineState::Ready) {
+        return false;
+    }
+#if defined(MEDAI_HAS_LIBINFER)
+    std::unique_lock<std::mutex> clock(impl_->ctxMutex, std::try_to_lock);
+    if (!clock.owns_lock() || !impl_->ctx) return false;
+    std::error_code ec;
+    std::filesystem::create_directories(pathFromUtf8(filepath).parent_path(), ec);
+    return infer_state_save(impl_->ctx, filepath.c_str());
+#else
+    return false;
+#endif
+}
+
+bool InferenceEngine::loadKvCheckpoint(const std::string& filepath,
+                                       const std::vector<ChatTurn>& matchingTurns,
+                                       const std::string& matchingSystemPrompt) {
+    if (filepath.empty() || state_.load(std::memory_order_acquire) != EngineState::Ready) {
+        return false;
+    }
+    std::error_code ec;
+    if (!std::filesystem::exists(pathFromUtf8(filepath), ec)) {
+        return false;
+    }
+#if defined(MEDAI_HAS_LIBINFER)
+    std::unique_lock<std::mutex> clock(impl_->ctxMutex, std::try_to_lock);
+    if (!clock.owns_lock() || !impl_->ctx) return false;
+    if (!infer_state_load(impl_->ctx, filepath.c_str())) {
+        impl_->resetKvHistoryLocked();
+        return false;
+    }
+    impl_->cachedTurns = matchingTurns;
+    impl_->cachedSystemPrompt = matchingSystemPrompt.empty() ? kMedicalSystemPrompt : matchingSystemPrompt;
+
+    infer_perf_metrics pm{};
+    pm.struct_size = static_cast<uint32_t>(sizeof(pm));
+    if (infer_get_perf_metrics(impl_->ctx, &pm)) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        telemetry_.kvTokensUsed = pm.kv_tokens_used;
+        telemetry_.kvTokensCapacity = pm.kv_tokens_capacity;
+    }
+    return true;
+#else
+    (void)matchingTurns;
+    (void)matchingSystemPrompt;
+    return false;
+#endif
+}
+
+HardwareReport InferenceEngine::queryHardwareReport() const {
+    HardwareReport rep;
+    auto mem = querySystemMemory();
+    rep.ramTotalBytes = mem.systemTotalBytes;
+    rep.logicalThreads = std::max(1u, std::thread::hardware_concurrency());
+    rep.physicalCores = rep.logicalThreads;
+    rep.perfCores = rep.logicalThreads;
+
+#if defined(MEDAI_HAS_LIBINFER)
+    infer_hw_info hw{};
+    hw.struct_size = static_cast<uint32_t>(sizeof(hw));
+    if (infer_get_hardware_info(&hw)) {
+        if (hw.cpu_name[0]) rep.cpuName = hw.cpu_name;
+        if (hw.cpu_isa_str[0]) rep.cpuIsa = hw.cpu_isa_str;
+        rep.physicalCores = hw.physical_cores;
+        rep.perfCores = hw.perf_cores;
+        rep.logicalThreads = hw.logical_threads;
+        if (hw.ram_total_bytes > 0) rep.ramTotalBytes = hw.ram_total_bytes;
+        rep.ramAvailableBytes = hw.ram_available_bytes;
+        rep.gpuCount = hw.gpu_count;
+        if (hw.primary_gpu_name[0]) rep.primaryGpuName = hw.primary_gpu_name;
+        if (hw.primary_backend[0]) rep.primaryBackend = hw.primary_backend;
+        rep.vramTotalBytes = hw.vram_total_bytes;
+        rep.vramFreeBytes = hw.vram_free_bytes;
+        rep.supportsMmap = hw.supports_mmap;
+        rep.supportsGpuOffload = hw.supports_gpu_offload;
+    }
+#endif
+    return rep;
+}
+
+GgufFitPlan InferenceEngine::inspectModelFit(const std::string& modelPath, int requestedCtx) const {
+    GgufFitPlan out;
+    if (modelPath.empty()) return out;
+
+#if defined(MEDAI_HAS_LIBINFER)
+    infer_model_params mp{};
+    infer_model_default_params_v2(&mp, static_cast<uint32_t>(sizeof(mp)));
+    mp.requested_ctx = static_cast<uint32_t>(std::max(512, requestedCtx));
+    mp.allow_ctx_reduction = true;
+
+    infer_gguf_plan plan{};
+    plan.struct_size = static_cast<uint32_t>(sizeof(plan));
+    if (infer_inspect_gguf(modelPath.c_str(), &mp, &plan)) {
+        out.valid = true;
+        out.canLoad = plan.can_load;
+        out.fitsFullGpu = plan.fits_full_gpu;
+        out.fitsHybrid = plan.fits_hybrid;
+        out.fitsCpu = plan.fits_cpu;
+        out.architecture = plan.architecture;
+        out.quantName = plan.quant_name;
+        out.nLayer = plan.n_layer;
+        out.recommendedCtx = plan.recommended_ctx;
+        out.recommendedGpuLayers = plan.recommended_gpu_layers;
+        out.fileSizeBytes = plan.file_size_bytes;
+        out.estKvCacheBytes = plan.est_kv_cache_bytes;
+        out.estRamRequiredBytes = plan.est_ram_required_bytes;
+        out.estVramRequiredBytes = plan.est_vram_required_bytes;
+        if (plan.reason[0]) out.reason = plan.reason;
+        return out;
+    }
+#endif
+
+    GgufMetadata meta = inspectGgufFile(modelPath);
+    if (meta.valid) {
+        out.valid = true;
+        out.architecture = meta.architecture;
+        out.quantName = meta.quantizationLabel;
+        out.fileSizeBytes = meta.fileSizeBytes;
+        out.recommendedCtx = static_cast<uint32_t>(std::max(512, requestedCtx));
+        out.estRamRequiredBytes = meta.fileSizeBytes + 512ULL * 1024ULL * 1024ULL;
+        auto mem = querySystemMemory();
+        out.fitsCpu = (mem.systemTotalBytes == 0) || (out.estRamRequiredBytes < mem.systemTotalBytes);
+        out.canLoad = out.fitsCpu;
+        out.reason = out.canLoad ? "Estimated to fit in system RAM" : "Model size exceeds total system RAM";
+    }
+    return out;
 }
 
 void InferenceEngine::loadModelAsync(const std::string& path, const InferenceConfig& cfg) {

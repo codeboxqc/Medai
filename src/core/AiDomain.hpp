@@ -8,10 +8,30 @@ namespace medai {
 
 enum class DomainIcon {
     Medical = 0,
-    Math,
-    Physics,
-    MegaScience
+    Math = 1,
+    Physics = 2,
+    MegaScience = 3,
+    Code = 4,
+    Neural = 5,
+    Count = 6
 };
+
+inline const char* domainIconName(DomainIcon icon) {
+    switch (icon) {
+        case DomainIcon::Medical:     return "Medical";
+        case DomainIcon::Math:        return "Math";
+        case DomainIcon::Physics:     return "Physics";
+        case DomainIcon::MegaScience: return "Science";
+        case DomainIcon::Code:        return "Code";
+        case DomainIcon::Neural:      return "Neural";
+        default:                      return "Neural";
+    }
+}
+
+inline DomainIcon domainIconFromInt(int v) {
+    if (v < 0 || v >= static_cast<int>(DomainIcon::Count)) return DomainIcon::Neural;
+    return static_cast<DomainIcon>(v);
+}
 
 struct AiDomainProfile {
     std::string id;
@@ -21,8 +41,9 @@ struct AiDomainProfile {
     std::string modelFilename;
     std::string downloadUrl;
     std::string systemPrompt;
-    SDL_Color accent;
-    DomainIcon icon;
+    SDL_Color accent{56, 189, 248, 255};
+    DomainIcon icon = DomainIcon::Neural;
+    bool isCustom = false;
 };
 
 inline std::vector<AiDomainProfile> getDefaultAiDomains() {
@@ -40,7 +61,8 @@ inline std::vector<AiDomainProfile> getDefaultAiDomains() {
             "When answering medical questions, explain pathophysiology, symptoms, and terminology clearly. "
             "Always distinguish general educational information from a clinical diagnosis.",
             SDL_Color{ 56, 189, 248, 255},
-            DomainIcon::Medical
+            DomainIcon::Medical,
+            false
         },
         {
             "math",
@@ -52,7 +74,8 @@ inline std::vector<AiDomainProfile> getDefaultAiDomains() {
             "You are MathAI, a rigorous and friendly mathematics assistant. "
             "Show clear step-by-step derivations, verify edge cases, and explain intuition concisely.",
             SDL_Color{139,  92, 246, 255},
-            DomainIcon::Math
+            DomainIcon::Math,
+            false
         },
         {
             "physics",
@@ -64,7 +87,8 @@ inline std::vector<AiDomainProfile> getDefaultAiDomains() {
             "You are PhysicsAI, a clear and insightful physics assistant. "
             "Explain physical laws, units, boundary conditions, and derivations step by step.",
             SDL_Color{245, 158,  11, 255},
-            DomainIcon::Physics
+            DomainIcon::Physics,
+            false
         },
         {
             "megascience",
@@ -76,7 +100,8 @@ inline std::vector<AiDomainProfile> getDefaultAiDomains() {
             "You are MegaScienceAI, a multidisciplinary scientific research assistant covering biology, "
             "chemistry, genetics, and earth sciences. Provide accurate, structured explanations.",
             SDL_Color{ 16, 185, 129, 255},
-            DomainIcon::MegaScience
+            DomainIcon::MegaScience,
+            false
         }
     };
 }

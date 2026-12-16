@@ -10,8 +10,11 @@ models/*.gguf
 models/*.bin
 models/*.part
 
-# User runtime history & exports (keep config/settings.json)
+# User runtime history, threads, custom rooms & KV checkpoints (keep config/settings.json)
 config/history*.json
+config/threads*.json
+config/custom_domains.json
+config/kv_*.bin
 config/export*.md
 
 # Compiled binaries & shared libraries

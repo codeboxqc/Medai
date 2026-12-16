@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/AiDomain.hpp"
 #include "core/Theme.hpp"
 #include <string>
 #include <vector>
@@ -11,6 +12,13 @@ struct ChatRecord {
     std::string text;
     std::string modelName;
     std::string timestamp;
+};
+
+struct ChatThreadRecord {
+    std::string id;
+    std::string title;
+    std::string updatedAt;
+    std::vector<ChatRecord> messages;
 };
 
 struct AppSettings {
@@ -35,12 +43,23 @@ public:
     std::vector<ChatRecord> loadHistory(const std::string& domainId = "");
     bool saveHistory(const std::vector<ChatRecord>& records, const std::string& domainId = "");
 
+    std::vector<ChatThreadRecord> loadThreads(const std::string& domainId);
+    bool saveThreads(const std::vector<ChatThreadRecord>& threads, const std::string& domainId);
+
+    std::vector<AiDomainProfile> loadCustomDomains();
+    bool saveCustomDomains(const std::vector<AiDomainProfile>& domains);
+
+    std::string kvCheckpointPath(const std::string& domainId, const std::string& threadId) const;
+    bool hasKvCheckpoint(const std::string& domainId, const std::string& threadId) const;
+    void removeKvCheckpoint(const std::string& domainId, const std::string& threadId) const;
+
     std::string configDir() const { return configDir_; }
 
 private:
     std::string configDir_;
     std::string settingsPath_;
     std::string historyPath_;
+    std::string customDomainsPath_;
 };
 
 } // namespace medai

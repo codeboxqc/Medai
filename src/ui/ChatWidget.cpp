@@ -5,28 +5,6 @@
 
 namespace medai {
 
-namespace {
-
-std::vector<std::pair<size_t, size_t>> splitParagraphRanges(const std::string& text) {
-    std::vector<std::pair<size_t, size_t>> out;
-    size_t start = 0;
-    while (start <= text.size()) {
-        size_t sep = text.find("\n\n", start);
-        if (sep == std::string::npos) {
-            if (start < text.size()) out.emplace_back(start, text.size());
-            break;
-        }
-        if (sep > start) out.emplace_back(start, sep);
-        start = sep + 2;
-    }
-    if (out.empty() && !text.empty()) {
-        out.emplace_back(0, text.size());
-    }
-    return out;
-}
-
-} // namespace
-
 void ChatWidget::setDomainLabels(const std::string& userTag, const std::string& aiTag,
                                  const std::string& emptyTitle, bool showMedicalDisclaimer) {
     userTag_ = userTag;
@@ -76,7 +54,7 @@ void ChatWidget::clearMessages() {
     msgVersions_.clear();
     layoutCache_.clear();
     lineHits_.clear();
-    paraHits_.clear();
+    blockHits_.clear();
     msgHits_.clear();
     scrollY_ = 0.0f;
     maxScroll_ = 0.0f;
@@ -88,14 +66,22 @@ void ChatWidget::scrollToBottom() {
     scrollY_ = maxScroll_;
 }
 
+void ChatWidget::setSearchQuery(const std::string& query) {
+    if (searchQuery_ == query) return;
+    searchQuery_ = query;
+    selMsgIdx_ = -1;
+    scrollY_ = 0.0f;
+    stickToBottom_ = searchQuery_.empty();
+}
+
 bool ChatWidget::hasSelection() const {
-    return selMsgIdx_ >= 0 && selMsgIdx_ < static_cast<int>(messages_.size()) &&
+    return selMsgIdx_ >= 0 && selMsgIdx_ < static_cast<int>(layoutCache_.size()) &&
            selAnchorByte_ != selCaretByte_;
 }
 
 std::string ChatWidget::selectedText() const {
     if (!hasSelection()) return {};
-    const std::string& txt = messages_[selMsgIdx_].text;
+    const std::string& txt = layoutCache_[static_cast<size_t>(selMsgIdx_)].cleanText;
     size_t a = std::min(selAnchorByte_, selCaretByte_);
     size_t b = std::max(selAnchorByte_, selCaretByte_);
     a = std::min(a, txt.size());
@@ -107,7 +93,7 @@ bool ChatWidget::hitTestMessageByte(float x, float y, SystemFontManager& fonts, 
     for (const auto& lh : lineHits_) {
         if (y >= lh.rect.y && y <= lh.rect.y + lh.rect.h && lh.textPtr) {
             outMsg = lh.msgIdx;
-            size_t local = fonts.hitTestCharOffset(FontRole::Body, *lh.textPtr, x - lh.rect.x);
+            size_t local = fonts.hitTestCharOffset(lh.role, *lh.textPtr, x - lh.rect.x);
             outByte = lh.startByte + local;
             return true;
         }
@@ -119,7 +105,7 @@ bool ChatWidget::isHoveringInteractive(float mx, float my) const {
     for (const auto& m : msgHits_) {
         if (draw::pointInRect(mx, my, m.copyBtn) || draw::pointInRect(mx, my, m.regenBtn)) return true;
     }
-    for (const auto& p : paraHits_) {
+    for (const auto& p : blockHits_) {
         if (draw::pointInRect(mx, my, p.copyBtn)) return true;
     }
     return false;
@@ -168,7 +154,9 @@ ChatAction ChatWidget::handleEvent(const SDL_Event& ev, const SDL_FRect& bounds,
             if (hitTestMessageByte(mx, my, fonts, msg, bytePos) && msg >= 0 && msg < static_cast<int>(messages_.size())) {
                 act.type = ChatAction::Type::CopyFullMessage;
                 act.messageIndex = msg;
-                act.payload = messages_[msg].text;
+                act.payload = (msg < static_cast<int>(layoutCache_.size()) && !layoutCache_[msg].cleanText.empty())
+                              ? layoutCache_[msg].cleanText
+                              : messages_[msg].text;
                 return act;
             }
         }
@@ -192,7 +180,9 @@ ChatAction ChatWidget::handleEvent(const SDL_Event& ev, const SDL_FRect& bounds,
             if (draw::pointInRect(mx, my, mb.copyBtn)) {
                 act.type = ChatAction::Type::CopyFullMessage;
                 act.messageIndex = mb.msgIdx;
-                act.payload = messages_[mb.msgIdx].text;
+                act.payload = (mb.msgIdx < static_cast<int>(layoutCache_.size()) && !layoutCache_[mb.msgIdx].cleanText.empty())
+                              ? layoutCache_[mb.msgIdx].cleanText
+                              : messages_[mb.msgIdx].text;
                 return act;
             }
             if (mb.regenBtn.w > 0.0f && draw::pointInRect(mx, my, mb.regenBtn)) {
@@ -202,14 +192,14 @@ ChatAction ChatWidget::handleEvent(const SDL_Event& ev, const SDL_FRect& bounds,
             }
         }
 
-        for (const auto& pb : paraHits_) {
-            if (draw::pointInRect(mx, my, pb.copyBtn) && pb.msgIdx >= 0 && pb.msgIdx < static_cast<int>(messages_.size())) {
-                const auto& mtxt = messages_[pb.msgIdx].text;
-                size_t ps = std::min(pb.startByte, mtxt.size());
-                size_t pe = std::min(pb.endByte, mtxt.size());
-                act.type = ChatAction::Type::CopyParagraph;
+        for (const auto& pb : blockHits_) {
+            if (draw::pointInRect(mx, my, pb.copyBtn) && pb.msgIdx >= 0 && pb.msgIdx < static_cast<int>(layoutCache_.size())) {
+                const auto& ctxt = layoutCache_[pb.msgIdx].cleanText;
+                size_t ps = std::min(pb.startByte, ctxt.size());
+                size_t pe = std::min(pb.endByte, ctxt.size());
+                act.type = pb.isCode ? ChatAction::Type::CopyCodeBlock : ChatAction::Type::CopyParagraph;
                 act.messageIndex = pb.msgIdx;
-                act.payload = mtxt.substr(ps, pe - ps);
+                act.payload = ctxt.substr(ps, pe - ps);
                 return act;
             }
         }
@@ -238,7 +228,7 @@ ChatAction ChatWidget::handleEvent(const SDL_Event& ev, const SDL_FRect& bounds,
 void ChatWidget::render(SDL_Renderer* r, const SDL_FRect& bounds,
                         const ThemePalette& theme, SystemFontManager& fonts, float scale) {
     lineHits_.clear();
-    paraHits_.clear();
+    blockHits_.clear();
     msgHits_.clear();
 
     draw::fillRoundedRect(r, bounds, 16.0f * scale, theme.bgSecondary);
@@ -255,12 +245,12 @@ void ChatWidget::render(SDL_Renderer* r, const SDL_FRect& bounds,
     const float pad = 18.0f * scale;
     const float scrollbarW = 8.0f * scale;
     const float contentW = std::max(160.0f, bounds.w - pad * 2.0f - scrollbarW - 6.0f * scale);
-    const float lineH = fonts.lineHeight(FontRole::Body);
+    const float bodyLineH = fonts.lineHeight(FontRole::Body);
     const float smallH = fonts.lineHeight(FontRole::Small);
 
     if (messages_.empty()) {
         const std::string& headline = emptyTitle_;
-        const std::string sub = "Ask a question below or click File to analyze a document locally.";
+        const std::string sub = "Ask a question below, click File, or drag & drop any text/code/.gguf file onto this window.";
         float hw = 0.0f, hh = 0.0f;
         fonts.measureText(FontRole::Heading, headline, hw, hh);
         fonts.drawText(FontRole::Heading, headline,
@@ -268,13 +258,13 @@ void ChatWidget::render(SDL_Renderer* r, const SDL_FRect& bounds,
                        bounds.y + bounds.h * 0.40f,
                        theme.textPrimary);
 
-        auto subLines = fonts.wrapText(FontRole::Body, sub, std::min(contentW, 480.0f * scale));
+        auto subLines = fonts.wrapText(FontRole::Body, sub, std::min(contentW, 500.0f * scale));
         float sy = bounds.y + bounds.h * 0.40f + hh + 12.0f * scale;
         for (const auto& sl : subLines) {
             float lw = 0.0f, lh = 0.0f;
             fonts.measureText(FontRole::Body, sl.text, lw, lh);
             fonts.drawText(FontRole::Body, sl.text, bounds.x + (bounds.w - lw) * 0.5f, sy, theme.textSecondary);
-            sy += lineH;
+            sy += bodyLineH;
         }
         SDL_SetRenderClipRect(r, nullptr);
         return;
@@ -285,8 +275,11 @@ void ChatWidget::render(SDL_Renderer* r, const SDL_FRect& bounds,
         msgVersions_.resize(messages_.size(), 1);
     }
 
-    // Pass 1: update only dirty message layouts (O(1) on unchanged frames!)
+    // Pass 1: rebuild only dirty layouts (with Markdown, CodeBlocks & Unicode Math/Chemistry formatting)
+    visibleMatches_ = 0;
     float totalH = pad;
+    std::vector<bool> msgVisible(messages_.size(), true);
+
     for (size_t i = 0; i < messages_.size(); ++i) {
         const auto& m = messages_[i];
         auto& pm = layoutCache_[i];
@@ -296,28 +289,44 @@ void ChatWidget::render(SDL_Renderer* r, const SDL_FRect& bounds,
             pm.version = ver;
             pm.cachedContentW = contentW;
             pm.cachedScale = scale;
-            pm.paraLines.clear();
+            pm.blockLines.clear();
+
+            std::string formatted = formatDisplayMarkdown(m.text);
+            pm.blocks = buildRichBlocks(formatted, pm.cleanText);
 
             pm.bubbleW = m.isUser ? std::min(contentW * 0.80f, 640.0f * scale) : contentW;
             float rightReserve = m.isUser ? 32.0f * scale : 56.0f * scale;
-            float textW = std::max(60.0f, pm.bubbleW - rightReserve);
+            float baseTextW = std::max(60.0f, pm.bubbleW - rightReserve);
 
-            pm.paraRanges = splitParagraphRanges(m.text);
             float textTotalH = 0.0f;
-            if (pm.paraRanges.empty()) {
-                textTotalH = lineH;
+            if (pm.blocks.empty()) {
+                textTotalH = bodyLineH;
             } else {
-                pm.paraLines.reserve(pm.paraRanges.size());
-                for (size_t p = 0; p < pm.paraRanges.size(); ++p) {
-                    auto [ps, pe] = pm.paraRanges[p];
-                    auto lines = fonts.wrapText(FontRole::Body, m.text.substr(ps, pe - ps), textW);
+                pm.blockLines.reserve(pm.blocks.size());
+                for (size_t b = 0; b < pm.blocks.size(); ++b) {
+                    const auto& blk = pm.blocks[b];
+                    float blkW = baseTextW;
+                    if (blk.kind == RichBlockKind::Bullet) blkW = std::max(50.0f, baseTextW - 10.0f * scale);
+                    else if (blk.kind == RichBlockKind::CodeBlock) blkW = std::max(50.0f, pm.bubbleW - 52.0f * scale);
+
+                    auto lines = fonts.wrapText(blk.font, pm.cleanText.substr(blk.startByte, blk.endByte - blk.startByte), blkW);
                     for (auto& ln : lines) {
-                        ln.startByte += ps;
-                        ln.endByte += ps;
+                        ln.startByte += blk.startByte;
+                        ln.endByte += blk.startByte;
                     }
-                    textTotalH += static_cast<float>(lines.size()) * lineH;
-                    if (p + 1 < pm.paraRanges.size()) textTotalH += 10.0f * scale;
-                    pm.paraLines.push_back(std::move(lines));
+                    float roleH = fonts.lineHeight(blk.font);
+                    float blkH = static_cast<float>(lines.size()) * roleH;
+                    if (blk.kind == RichBlockKind::CodeBlock) {
+                        blkH += 34.0f * scale; // header bar + code padding
+                    }
+                    textTotalH += blkH;
+                    if (b + 1 < pm.blocks.size()) {
+                        float gap = (blk.kind == RichBlockKind::Bullet && pm.blocks[b + 1].kind == RichBlockKind::Bullet)
+                                    ? 4.0f * scale
+                                    : 9.0f * scale;
+                        textTotalH += gap;
+                    }
+                    pm.blockLines.push_back(std::move(lines));
                 }
             }
 
@@ -325,7 +334,30 @@ void ChatWidget::render(SDL_Renderer* r, const SDL_FRect& bounds,
             float footerH = m.isUser ? 14.0f * scale : 34.0f * scale;
             pm.bubbleH = headerH + textTotalH + footerH;
         }
-        totalH += pm.bubbleH + 14.0f * scale;
+
+        if (!searchQuery_.empty()) {
+            bool match = icontains(pm.cleanText, searchQuery_) || icontains(m.text, searchQuery_);
+            msgVisible[i] = match;
+            if (match) ++visibleMatches_;
+        } else {
+            ++visibleMatches_;
+        }
+
+        if (msgVisible[i]) {
+            totalH += pm.bubbleH + 14.0f * scale;
+        }
+    }
+
+    if (!searchQuery_.empty() && visibleMatches_ == 0) {
+        std::string noMatch = "No messages match \"" + searchQuery_ + "\" (Press Esc to clear search)";
+        float nw = 0.0f, nh = 0.0f;
+        fonts.measureText(FontRole::Body, noMatch, nw, nh);
+        fonts.drawText(FontRole::Body, noMatch,
+                       bounds.x + (bounds.w - nw) * 0.5f,
+                       bounds.y + bounds.h * 0.45f,
+                       theme.textMuted);
+        SDL_SetRenderClipRect(r, nullptr);
+        return;
     }
 
     maxScroll_ = std::max(0.0f, totalH - bounds.h);
@@ -335,12 +367,13 @@ void ChatWidget::render(SDL_Renderer* r, const SDL_FRect& bounds,
         scrollY_ = std::clamp(scrollY_, 0.0f, maxScroll_);
     }
 
-    // Pass 2: render ONLY visible messages within viewport clip
+    // Pass 2: render visible messages
     float curY = bounds.y + pad - scrollY_;
     size_t selA = hasSelection() ? std::min(selAnchorByte_, selCaretByte_) : 0;
     size_t selB = hasSelection() ? std::max(selAnchorByte_, selCaretByte_) : 0;
 
     for (size_t i = 0; i < messages_.size(); ++i) {
+        if (!msgVisible[i]) continue;
         const auto& m = messages_[i];
         const auto& pm = layoutCache_[i];
         float bx = m.isUser ? (bounds.x + bounds.w - pad - scrollbarW - 6.0f * scale - pm.bubbleW)
@@ -382,22 +415,52 @@ void ChatWidget::render(SDL_Renderer* r, const SDL_FRect& bounds,
             msgHits_.push_back(mb);
 
             float ty = card.y + 32.0f * scale;
-            float tx = card.x + 16.0f * scale;
-            for (size_t p = 0; p < pm.paraLines.size(); ++p) {
-                const auto& lines = pm.paraLines[p];
-                float paraTop = ty;
+            float baseTx = card.x + 16.0f * scale;
 
-                if (!m.isUser && pm.paraRanges.size() > 1 && p < pm.paraRanges.size()) {
-                    auto [ps, pe] = pm.paraRanges[p];
-                    SDL_FRect pbtn{card.x + card.w - 30.0f * scale, paraTop, 20.0f * scale, 18.0f * scale};
-                    bool pHover = draw::pointInRect(lastMouseX_, lastMouseY_, pbtn);
-                    draw::fillRoundedRect(r, pbtn, 5.0f * scale, pHover ? theme.bgHover : withAlpha(theme.bgCard, 180));
-                    fonts.drawText(FontRole::Small, "P", pbtn.x + 6.0f * scale, pbtn.y + 1.0f * scale, theme.textMuted);
-                    paraHits_.push_back({static_cast<int>(i), ps, pe, pbtn});
+            for (size_t b = 0; b < pm.blockLines.size() && b < pm.blocks.size(); ++b) {
+                const auto& blk = pm.blocks[b];
+                const auto& lines = pm.blockLines[b];
+                float roleH = fonts.lineHeight(blk.font);
+                float tx = baseTx;
+
+                if (blk.kind == RichBlockKind::CodeBlock) {
+                    float codeBoxH = static_cast<float>(lines.size()) * roleH + 34.0f * scale;
+                    SDL_FRect codeRect{baseTx, ty, pm.bubbleW - 32.0f * scale, codeBoxH};
+                    draw::fillRoundedRect(r, codeRect, 9.0f * scale, theme.bgPrimary);
+                    draw::strokeRoundedRect(r, codeRect, 9.0f * scale, 1.0f, theme.border);
+
+                    std::string langLabel = blk.codeLang.empty() ? "CODE / FORMULA" : blk.codeLang;
+                    fonts.drawText(FontRole::Small, langLabel, codeRect.x + 10.0f * scale, codeRect.y + 5.0f * scale, theme.accent);
+
+                    SDL_FRect cbtn{codeRect.x + codeRect.w - 72.0f * scale, codeRect.y + 4.0f * scale, 64.0f * scale, 18.0f * scale};
+                    bool cHov = draw::pointInRect(lastMouseX_, lastMouseY_, cbtn);
+                    draw::fillRoundedRect(r, cbtn, 5.0f * scale, cHov ? theme.bgHover : theme.bgCard);
+                    fonts.drawText(FontRole::Small, "Copy <>", cbtn.x + 7.0f * scale, cbtn.y + 1.0f * scale, theme.textSecondary);
+                    blockHits_.push_back({static_cast<int>(i), true, blk.startByte, blk.endByte, cbtn});
+
+                    ty += 25.0f * scale;
+                    tx = codeRect.x + 10.0f * scale;
+                } else {
+                    if (blk.kind == RichBlockKind::Bullet) {
+                        tx = baseTx + 8.0f * scale;
+                    }
+                    if (!m.isUser && pm.blocks.size() > 1 && blk.kind == RichBlockKind::Paragraph) {
+                        SDL_FRect pbtn{card.x + card.w - 30.0f * scale, ty, 20.0f * scale, 18.0f * scale};
+                        bool pHover = draw::pointInRect(lastMouseX_, lastMouseY_, pbtn);
+                        draw::fillRoundedRect(r, pbtn, 5.0f * scale, pHover ? theme.bgHover : withAlpha(theme.bgCard, 180));
+                        fonts.drawText(FontRole::Small, "P", pbtn.x + 6.0f * scale, pbtn.y + 1.0f * scale, theme.textMuted);
+                        blockHits_.push_back({static_cast<int>(i), false, blk.startByte, blk.endByte, pbtn});
+                    }
                 }
 
+                SDL_Color textCol = (blk.kind == RichBlockKind::Heading) ? theme.accent : theme.textPrimary;
+
                 for (const auto& ln : lines) {
-                    if (ty + lineH >= bounds.y && ty <= bounds.y + bounds.h) {
+                    if (ty + roleH >= bounds.y && ty <= bounds.y + bounds.h) {
+                        if (!searchQuery_.empty() && icontains(ln.text, searchQuery_)) {
+                            draw::fillRoundedRect(r, {tx - 2.0f, ty, pm.bubbleW - 48.0f * scale, roleH},
+                                                  3.0f, withAlpha(theme.accent, 38));
+                        }
                         if (hasSelection() && selMsgIdx_ == static_cast<int>(i)) {
                             size_t ovA = std::max(selA, ln.startByte);
                             size_t ovB = std::min(selB, ln.endByte);
@@ -405,19 +468,28 @@ void ChatWidget::render(SDL_Renderer* r, const SDL_FRect& bounds,
                                 float x0 = 0.0f, x1 = 0.0f, dummyH = 0.0f;
                                 size_t relA = std::min(ovA - ln.startByte, ln.text.size());
                                 size_t relB = std::min(ovB - ln.startByte, ln.text.size());
-                                fonts.measureSlice(FontRole::Body, ln.text.data(), relA, x0, dummyH);
-                                fonts.measureSlice(FontRole::Body, ln.text.data(), relB, x1, dummyH);
-                                draw::fillRoundedRect(r, {tx + x0, ty, std::max(4.0f, x1 - x0), lineH}, 3.0f, theme.selectionBg);
+                                fonts.measureSlice(blk.font, ln.text.data(), relA, x0, dummyH);
+                                fonts.measureSlice(blk.font, ln.text.data(), relB, x1, dummyH);
+                                draw::fillRoundedRect(r, {tx + x0, ty, std::max(4.0f, x1 - x0), roleH}, 3.0f, theme.selectionBg);
                             }
                         }
 
-                        fonts.drawText(FontRole::Body, ln.text, tx, ty, theme.textPrimary);
-                        lineHits_.push_back({static_cast<int>(i), ln.startByte, ln.endByte, &ln.text,
-                                             {tx, ty, pm.bubbleW - 50.0f * scale, lineH}});
+                        fonts.drawText(blk.font, ln.text, tx, ty, textCol);
+                        lineHits_.push_back({static_cast<int>(i), blk.font, ln.startByte, ln.endByte, &ln.text,
+                                             {tx, ty, pm.bubbleW - 48.0f * scale, roleH}});
                     }
-                    ty += lineH;
+                    ty += roleH;
                 }
-                if (p + 1 < pm.paraLines.size()) ty += 10.0f * scale;
+
+                if (blk.kind == RichBlockKind::CodeBlock) {
+                    ty += 9.0f * scale;
+                }
+                if (b + 1 < pm.blocks.size()) {
+                    float gap = (blk.kind == RichBlockKind::Bullet && pm.blocks[b + 1].kind == RichBlockKind::Bullet)
+                                ? 4.0f * scale
+                                : 9.0f * scale;
+                    ty += gap;
+                }
             }
 
             if (!m.isUser) {

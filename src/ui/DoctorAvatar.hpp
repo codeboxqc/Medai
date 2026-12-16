@@ -22,7 +22,8 @@ public:
     void update(float dtSeconds, DoctorState state, float loadProgress, bool hasTokenPulse);
     void render(SDL_Renderer* renderer, const SDL_FRect& bounds,
                 const ThemePalette& theme, SystemFontManager& fonts, float scale,
-                DomainIcon domain = DomainIcon::Medical);
+                DomainIcon domain = DomainIcon::Medical,
+                const std::string& specialistTitle = "");
 
 private:
     struct Particle {
