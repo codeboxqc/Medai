@@ -83,12 +83,6 @@ jobs:
             libfreetype-dev libharfbuzz-dev libfontconfig1-dev \
             libvulkan-dev glslang-tools
 
-      - name: Setup MSVC (Windows)
-        if: runner.os == 'Windows'
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: ${{ matrix.arch || 'amd64' }}
-
       - name: Setup Vulkan SDK (Windows x64)
         if: matrix.name == 'windows-x64'
         uses: humbletim/setup-vulkan-sdk@v1
@@ -110,26 +104,26 @@ jobs:
         if: runner.os != 'macOS'
         shell: bash
         run: |
-          if [ "${RUNNER_OS}" = "Windows" ]; then
-            export CC=cl
-            export CXX=cl
-          fi
           mkdir -p deps_src deps_prefix
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            if [ "${{ matrix.name }}" = "windows-arm64" ]; then
+              GEN_FLAGS="-A ARM64"
+            else
+              GEN_FLAGS="-A x64"
+            fi
+          else
+            GEN_FLAGS="-GNinja"
+          fi
           git clone --depth 1 --branch release-3.2.x https://github.com/libsdl-org/SDL.git deps_src/SDL3 || \
             git clone --depth 1 https://github.com/libsdl-org/SDL.git deps_src/SDL3
-          SDL_EXTRA_FLAGS=""
-          if [ "${{ matrix.name }}" = "windows-arm64" ]; then
-            SDL_EXTRA_FLAGS="-DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=ARM64"
-          fi
-          cmake -S deps_src/SDL3 -B deps_src/SDL3/build -GNinja \
+          cmake -S deps_src/SDL3 -B deps_src/SDL3/build ${GEN_FLAGS} \
             -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_SHARED_LIBS=ON \
             -DSDL_TESTS=OFF \
             -DSDL_EXAMPLES=OFF \
-            ${SDL_EXTRA_FLAGS} \
             -DCMAKE_INSTALL_PREFIX="${GITHUB_WORKSPACE}/deps_prefix"
-          cmake --build deps_src/SDL3/build -j
-          cmake --install deps_src/SDL3/build
+          cmake --build deps_src/SDL3/build --config Release --parallel
+          cmake --install deps_src/SDL3/build --config Release
 
           git clone --depth 1 --branch release-3.2.x https://github.com/libsdl-org/SDL_ttf.git deps_src/SDL3_ttf || \
             git clone --depth 1 https://github.com/libsdl-org/SDL_ttf.git deps_src/SDL3_ttf
@@ -143,41 +137,41 @@ jobs:
           else
             VENDORED_FLAG="-DSDLTTF_VENDORED=OFF"
           fi
-          cmake -S deps_src/SDL3_ttf -B deps_src/SDL3_ttf/build -GNinja \
+          cmake -S deps_src/SDL3_ttf -B deps_src/SDL3_ttf/build ${GEN_FLAGS} \
             -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_SHARED_LIBS=ON \
             -DSDLTTF_SAMPLES=OFF \
             ${VENDORED_FLAG} \
-            ${SDL_EXTRA_FLAGS} \
             -DCMAKE_PREFIX_PATH="${GITHUB_WORKSPACE}/deps_prefix" \
             -DCMAKE_INSTALL_PREFIX="${GITHUB_WORKSPACE}/deps_prefix"
-          cmake --build deps_src/SDL3_ttf/build -j
-          cmake --install deps_src/SDL3_ttf/build
+          cmake --build deps_src/SDL3_ttf/build --config Release --parallel
+          cmake --install deps_src/SDL3_ttf/build --config Release
           echo "CMAKE_DEPS_PREFIX=-DCMAKE_PREFIX_PATH=${GITHUB_WORKSPACE}/deps_prefix" >> "$GITHUB_ENV"
 
       - name: Configure & Build MedAI
         shell: bash
         run: |
-          if [ "${RUNNER_OS}" = "Windows" ]; then
-            export CC=cl
-            export CXX=cl
-          fi
           EXTRA_GGML_FLAGS="-DGGML_NATIVE=OFF"
           if [ "${{ matrix.name }}" = "windows-x64" ]; then
+            GEN_FLAGS="-A x64"
             EXTRA_GGML_FLAGS="${EXTRA_GGML_FLAGS} -DGGML_CPU_ALL_VARIANTS=ON -DGGML_CUDA=ON -DGGML_VULKAN=ON -DCMAKE_CUDA_FLAGS=-allow-unsupported-compiler"
           elif [ "${{ matrix.name }}" = "windows-arm64" ]; then
-            EXTRA_GGML_FLAGS="${EXTRA_GGML_FLAGS} -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=ARM64"
+            GEN_FLAGS="-A ARM64"
           elif [ "${{ matrix.name }}" = "linux-x64" ]; then
+            GEN_FLAGS="-GNinja"
             EXTRA_GGML_FLAGS="${EXTRA_GGML_FLAGS} -DGGML_CPU_ALL_VARIANTS=ON -DGGML_VULKAN=ON"
           elif [ "${{ matrix.name }}" = "linux-arm64" ]; then
+            GEN_FLAGS="-GNinja"
             EXTRA_GGML_FLAGS="${EXTRA_GGML_FLAGS} -DGGML_VULKAN=ON"
+          else
+            GEN_FLAGS="-GNinja"
           fi
-          cmake -S . -B build -GNinja \
+          cmake -S . -B build ${GEN_FLAGS} \
             -DCMAKE_BUILD_TYPE=Release \
             ${CMAKE_DEPS_PREFIX:-} \
             ${MEDAI_BACKEND_CMAKE} \
             ${EXTRA_GGML_FLAGS}
-          cmake --build build --config Release -j
+          cmake --build build --config Release --parallel
           cmake --install build --config Release --prefix "${GITHUB_WORKSPACE}/dist/MedAI-${{ matrix.name }}"
 
       - name: Bundle Runtime Libraries & Verify Portable Folder Layout
