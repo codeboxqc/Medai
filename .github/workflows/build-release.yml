@@ -71,21 +71,23 @@ jobs:
             libxi-dev libxss-dev libwayland-dev libxkbcommon-dev libdrm-dev \
             libgbm-dev libgl1-mesa-dev libegl1-mesa-dev libdbus-1-dev \
             libfreetype-dev libharfbuzz-dev libfontconfig1-dev \
-            libvulkan-dev glslc
+            libvulkan-dev glslang-tools
+
+      - name: Setup MSVC (Windows)
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
 
       - name: Setup Vulkan SDK (Windows)
         if: runner.os == 'Windows'
         uses: humbletim/setup-vulkan-sdk@v1
         with:
           vulkan-version: 'latest'
-          vulkan-components: 'Vulkan-Loader,Shader-Toolchain'
 
       - name: Setup CUDA Toolkit (Windows)
         if: runner.os == 'Windows'
         uses: Jimver/cuda-toolkit@v0.2.23
         with:
-          cuda: '12.6.3'
-          sub-packages: '["nvcc", "cublas", "cudart", "cuda_nvrtc"]'
+          cuda: '12.6.2'
 
       - name: Install Dependencies (macOS)
         if: runner.os == 'macOS'
@@ -133,8 +135,10 @@ jobs:
           EXTRA_GGML_FLAGS="-DGGML_NATIVE=OFF"
           if [ "${RUNNER_OS}" = "Windows" ]; then
             EXTRA_GGML_FLAGS="${EXTRA_GGML_FLAGS} -DGGML_CPU_ALL_VARIANTS=ON -DGGML_CUDA=ON -DGGML_VULKAN=ON"
-          elif [ "${RUNNER_OS}" = "Linux" ]; then
+          elif [ "${{ matrix.name }}" = "linux-x64" ]; then
             EXTRA_GGML_FLAGS="${EXTRA_GGML_FLAGS} -DGGML_CPU_ALL_VARIANTS=ON -DGGML_VULKAN=ON"
+          elif [ "${{ matrix.name }}" = "linux-arm64" ]; then
+            EXTRA_GGML_FLAGS="${EXTRA_GGML_FLAGS} -DGGML_VULKAN=ON"
           fi
           cmake -S . -B build -GNinja \
             -DCMAKE_BUILD_TYPE=Release \
@@ -149,7 +153,7 @@ jobs:
         run: |
           DIST_DIR="${GITHUB_WORKSPACE}/dist/MedAI-${{ matrix.name }}"
           mkdir -p "${DIST_DIR}/models" "${DIST_DIR}/config"
-          cp -f config/settings.json "${DIST_DIR}/config/settings.json"
+          cp -f config/*.json "${DIST_DIR}/config/" 2>/dev/null || true
           [ -f models/.gitkeep ] && cp -f models/.gitkeep "${DIST_DIR}/models/README.txt" || true
           cp -f README.md "${DIST_DIR}/README.md"
 

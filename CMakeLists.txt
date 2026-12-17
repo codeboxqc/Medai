@@ -50,7 +50,7 @@ set(MEDAI_SOURCES
 )
 
 if(WIN32)
-    add_executable(MedAI WIN32 ${MEDAI_SOURCES})
+    add_executable(MedAI WIN32 ${MEDAI_SOURCES} src/medai.rc)
 else()
     add_executable(MedAI ${MEDAI_SOURCES})
 endif()
@@ -170,7 +170,7 @@ add_custom_command(TARGET MedAI POST_BUILD
 
 # Portable install rule (cmake --install build --prefix dist)
 install(TARGETS MedAI RUNTIME DESTINATION .)
-install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/config/settings.json" DESTINATION config)
+install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/config/" DESTINATION config FILES_MATCHING PATTERN "*.json")
 install(DIRECTORY DESTINATION models)
 install(CODE "
     execute_process(COMMAND \"${CMAKE_COMMAND}\"

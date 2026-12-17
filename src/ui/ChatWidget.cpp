@@ -218,6 +218,11 @@ ChatAction ChatWidget::handleEvent(const SDL_Event& ev, const SDL_FRect& bounds,
     }
 
     if (ev.type == SDL_EVENT_MOUSE_BUTTON_UP && ev.button.button == SDL_BUTTON_LEFT) {
+        if (selectingText_ && hasSelection()) {
+            act.type = ChatAction::Type::CopySelection;
+            act.messageIndex = selMsgIdx_;
+            act.payload = selectedText();
+        }
         draggingScrollbar_ = false;
         selectingText_ = false;
     }

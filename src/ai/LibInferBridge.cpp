@@ -471,14 +471,15 @@ void InferenceEngine::loadModelAsync(const std::string& path, const InferenceCon
         mparams.enable_perf = true;
         mparams.prompt_lookup = true;
 
-        // Only request GPU layers if hardware actually supports GPU offload
+        // Prefer GPU offload first whenever hardware supports it; libinfer will auto-reduce layers or fall back to CPU if VRAM is insufficient
         infer_hw_info hw{};
         hw.struct_size = static_cast<uint32_t>(sizeof(hw));
         if (infer_get_hardware_info(&hw) && !hw.supports_gpu_offload) {
             mparams.n_gpu_layers = 0;
             mparams.backend_pref = INFER_BACKEND_CPU;
-        } else if (cfg.gpuLayers >= 0) {
-            mparams.n_gpu_layers = cfg.gpuLayers;
+        } else {
+            mparams.backend_pref = INFER_BACKEND_AUTO;
+            mparams.n_gpu_layers = (cfg.gpuLayers > 0) ? cfg.gpuLayers : 99;
         }
 
         if (cfg.threads > 0) {
@@ -630,7 +631,12 @@ void InferenceEngine::startGenerationAsync(const std::vector<ChatTurn>& history,
         if (jobEpoch_.load(std::memory_order_acquire) != epoch) return;
 
         std::lock_guard<std::mutex> clock(impl_->ctxMutex);
-        const std::string activeSysPrompt = systemPrompt.empty() ? kMedicalSystemPrompt : systemPrompt;
+        std::string activeSysPrompt = systemPrompt.empty() ? kMedicalSystemPrompt : systemPrompt;
+        if (showThinking) {
+            activeSysPrompt += "\nShow your step-by-step reasoning inside <think>...</think> tags before giving your final answer.";
+        } else {
+            activeSysPrompt += "\nAnswer directly without outputting <think> or internal reasoning tags.";
+        }
 
         std::string fullAssistantReply;
         auto pushChunk = [&](const std::string& chunk) {
@@ -666,10 +672,10 @@ void InferenceEngine::startGenerationAsync(const std::vector<ChatTurn>& history,
             std::atomic<bool>* cancel;
             infer_ctx* ctx;
             bool showThink = false;
-            bool decidedThink = false;
             bool inThink = false;
+            std::string activeCloseTag;
             std::string pending;
-        } st{&pushFn, &cancelGen_, impl_->ctx, showThinking, false, false, {}};
+        } st{&pushFn, &cancelGen_, impl_->ctx, showThinking, false, {}, {}};
 
         auto cb = [](const char* piece, size_t len, void* userData) -> bool {
             auto* s = static_cast<StreamState*>(userData);
@@ -683,36 +689,61 @@ void InferenceEngine::startGenerationAsync(const std::vector<ChatTurn>& history,
                 return true;
             }
 
+            static constexpr const char* kOpenTags[]  = {"<think>", "<thought>", "<reasoning>", "<|thought|>"};
+            static constexpr const char* kCloseTags[] = {"</think>", "</thought>", "</reasoning>", "<|/thought|>"};
+
             s->pending.append(piece, len);
 
-            if (!s->decidedThink) {
-                if (s->pending.size() < 7 && std::string("<think>").rfind(s->pending, 0) == 0) {
-                    return true;
-                }
-                s->decidedThink = true;
-                if (s->pending.rfind("<think>", 0) == 0) {
-                    s->inThink = true;
-                    s->pending.erase(0, 7);
-                }
-            }
-
-            if (s->inThink) {
-                size_t endPos = s->pending.find("</think>");
-                if (endPos != std::string::npos) {
-                    s->inThink = false;
-                    std::string after = s->pending.substr(endPos + 8);
-                    s->pending.clear();
-                    size_t first = after.find_first_not_of("\r\n");
-                    if (first != std::string::npos) {
-                        (*s->push)(after.substr(first));
+            while (!s->pending.empty()) {
+                if (s->inThink) {
+                    size_t endPos = s->pending.find(s->activeCloseTag);
+                    if (endPos != std::string::npos) {
+                        s->inThink = false;
+                        s->pending.erase(0, endPos + s->activeCloseTag.size());
+                        size_t first = s->pending.find_first_not_of("\r\n");
+                        if (first != std::string::npos) {
+                            s->pending.erase(0, first);
+                        } else {
+                            s->pending.clear();
+                        }
+                        continue;
                     }
-                } else if (s->pending.size() > 16) {
-                    s->pending.erase(0, s->pending.size() - 8);
+                    if (s->pending.size() > s->activeCloseTag.size() + 8) {
+                        s->pending.erase(0, s->pending.size() - s->activeCloseTag.size());
+                    }
+                    break;
                 }
-                return true;
-            }
 
-            if (!s->pending.empty()) {
+                // Look for any opening think tag in pending
+                size_t bestPos = std::string::npos;
+                int bestIdx = -1;
+                for (int i = 0; i < 4; ++i) {
+                    size_t p = s->pending.find(kOpenTags[i]);
+                    if (p != std::string::npos && (bestPos == std::string::npos || p < bestPos)) {
+                        bestPos = p;
+                        bestIdx = i;
+                    }
+                }
+                if (bestPos != std::string::npos) {
+                    if (bestPos > 0) {
+                        (*s->push)(s->pending.substr(0, bestPos));
+                    }
+                    s->pending.erase(0, bestPos + std::strlen(kOpenTags[bestIdx]));
+                    s->inThink = true;
+                    s->activeCloseTag = kCloseTags[bestIdx];
+                    continue;
+                }
+
+                // Hold back a potential partial '<' prefix at the end of pending
+                size_t lastLt = s->pending.rfind('<');
+                if (lastLt != std::string::npos && (s->pending.size() - lastLt) < 12) {
+                    if (lastLt > 0) {
+                        (*s->push)(s->pending.substr(0, lastLt));
+                        s->pending.erase(0, lastLt);
+                    }
+                    break;
+                }
+
                 (*s->push)(s->pending);
                 s->pending.clear();
             }

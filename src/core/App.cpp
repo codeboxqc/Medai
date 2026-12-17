@@ -769,6 +769,29 @@ bool App::handleRoomBuilderEvent(const SDL_Event& ev) {
                 return true;
             }
         }
+        if (draw::pointInRect(mx, my, builderPromptClearBtn_)) {
+            builder_.fields[5].clear();
+            builder_.activeField = 5;
+            showToast("Cleared system prompt");
+            return true;
+        }
+        if (draw::pointInRect(mx, my, builderPromptCopyBtn_)) {
+            SDL_SetClipboardText(builder_.fields[5].c_str());
+            builder_.activeField = 5;
+            showToast("Copied system prompt");
+            return true;
+        }
+        if (draw::pointInRect(mx, my, builderPromptPasteBtn_)) {
+            char* clip = SDL_GetClipboardText();
+            if (clip) {
+                std::string pasted = sanitizeDisplayText(clip);
+                SDL_free(clip);
+                builder_.fields[5] += pasted;
+                builder_.activeField = 5;
+                showToast("Pasted into system prompt");
+            }
+            return true;
+        }
         if (draw::pointInRect(mx, my, builderSaveBtn_)) {
             saveRoomFromBuilder();
             return true;
@@ -1601,6 +1624,9 @@ void App::update(float dt) {
                     draw::pointInRect(mouseX_, mouseY_, builderCancelBtn_) ||
                     draw::pointInRect(mouseX_, mouseY_, builderPickModelBtn_) ||
                     draw::pointInRect(mouseX_, mouseY_, builderBrowseGgufBtn_) ||
+                    draw::pointInRect(mouseX_, mouseY_, builderPromptClearBtn_) ||
+                    draw::pointInRect(mouseX_, mouseY_, builderPromptCopyBtn_) ||
+                    draw::pointInRect(mouseX_, mouseY_, builderPromptPasteBtn_) ||
                     (builder_.editingDomainIdx >= 0 && draw::pointInRect(mouseX_, mouseY_, builderDeleteBtn_));
     } else if (downloadingModel_.load(std::memory_order_acquire) || up.state == EngineState::Loading) {
         hoverHand = draw::pointInRect(mouseX_, mouseY_, cancelLoadBtnRect_);
@@ -2077,12 +2103,16 @@ void App::renderDomainHub(float winW, float winH) {
         if (dom.isCustom) {
             delR = {card.x + card.w - 38.0f * s, card.y + card.h - 34.0f * s, 24.0f * s, 22.0f * s};
             editR = {delR.x - 48.0f * s, delR.y, 44.0f * s, 22.0f * s};
-            bool eHov = draw::pointInRect(mouseX_, mouseY_, editR);
-            bool dHov = draw::pointInRect(mouseX_, mouseY_, delR);
-            draw::fillRoundedRect(renderer_, editR, 6.0f * s, eHov ? theme_.bgHover : theme_.bgSecondary);
-            draw::strokeRoundedRect(renderer_, editR, 6.0f * s, 1.0f, theme_.border);
-            fonts_.drawText(FontRole::Small, "Edit", editR.x + 9.0f * s, editR.y + 3.0f * s, theme_.textSecondary);
+        } else {
+            editR = {card.x + card.w - 58.0f * s, card.y + card.h - 34.0f * s, 44.0f * s, 22.0f * s};
+        }
+        bool eHov = draw::pointInRect(mouseX_, mouseY_, editR);
+        draw::fillRoundedRect(renderer_, editR, 6.0f * s, eHov ? theme_.bgHover : theme_.bgSecondary);
+        draw::strokeRoundedRect(renderer_, editR, 6.0f * s, 1.0f, theme_.border);
+        fonts_.drawText(FontRole::Small, "Edit", editR.x + 9.0f * s, editR.y + 3.0f * s, theme_.textSecondary);
 
+        if (dom.isCustom) {
+            bool dHov = draw::pointInRect(mouseX_, mouseY_, delR);
             draw::fillRoundedRect(renderer_, delR, 6.0f * s, dHov ? theme_.statusErr : theme_.bgSecondary);
             draw::strokeRoundedRect(renderer_, delR, 6.0f * s, 1.0f, theme_.border);
             fonts_.drawText(FontRole::Small, "x", delR.x + 8.0f * s, delR.y + 3.0f * s,
@@ -2172,6 +2202,26 @@ void App::renderRoomBuilderOverlay(float winW, float winH) {
     for (int i = 0; i < 6; ++i) {
         fonts_.drawText(FontRole::Small, fieldLabels[i], bx + 22.0f * s, fy,
                         (builder_.activeField == i) ? acc : theme_.textSecondary);
+        if (i == 5) {
+            float btnW = 48.0f * s, btnH = 18.0f * s, gap = 6.0f * s;
+            float rightX = bx + 22.0f * s + innerW;
+            builderPromptPasteBtn_ = {rightX - btnW, fy - 2.0f * s, btnW, btnH};
+            builderPromptCopyBtn_  = {builderPromptPasteBtn_.x - btnW - gap, fy - 2.0f * s, btnW, btnH};
+            builderPromptClearBtn_ = {builderPromptCopyBtn_.x - btnW - gap, fy - 2.0f * s, btnW, btnH};
+            auto drawPromptBtn = [&](const SDL_FRect& r, const char* lbl, bool danger = false) {
+                bool hov = draw::pointInRect(mouseX_, mouseY_, r);
+                draw::fillRoundedRect(renderer_, r, 5.0f * s,
+                                      hov ? (danger ? theme_.statusErr : theme_.bgHover) : theme_.bgCard);
+                draw::strokeRoundedRect(renderer_, r, 5.0f * s, 1.0f, theme_.border);
+                float tw = 0.0f, th = 0.0f;
+                fonts_.measureText(FontRole::Small, lbl, tw, th);
+                fonts_.drawText(FontRole::Small, lbl, r.x + (r.w - tw) * 0.5f, r.y + (r.h - th) * 0.5f,
+                                (hov && danger) ? theme_.textOnAccent : theme_.textSecondary);
+            };
+            drawPromptBtn(builderPromptClearBtn_, "Clear", true);
+            drawPromptBtn(builderPromptCopyBtn_,  "Copy");
+            drawPromptBtn(builderPromptPasteBtn_, "Paste");
+        }
         fy += 17.0f * s;
 
         float promptH = std::max(90.0f * s, (by + boxH - 96.0f * s) - (by + 68.0f * s + 5 * (17.0f * s + 30.0f * s + 10.0f * s) + 17.0f * s + 10.0f * s));

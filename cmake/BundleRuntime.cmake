@@ -11,13 +11,15 @@ if(NOT EXISTS "${TARGET_DIR}/models")
 endif()
 file(MAKE_DIRECTORY "${TARGET_DIR}/config")
 
-if(NOT EXISTS "${TARGET_DIR}/config/settings.json")
+file(GLOB CONFIG_JSON_FILES "${SOURCE_DIR}/config/*.json")
+foreach(CFG_FILE IN LISTS CONFIG_JSON_FILES)
+    get_filename_component(CFG_NAME "${CFG_FILE}" NAME)
     file(COPY_FILE
-        "${SOURCE_DIR}/config/settings.json"
-        "${TARGET_DIR}/config/settings.json"
+        "${CFG_FILE}"
+        "${TARGET_DIR}/config/${CFG_NAME}"
         ONLY_IF_DIFFERENT
     )
-endif()
+endforeach()
 
 # Gather candidate shared libraries generated in the build tree (libinfer, llama, ggml backends)
 file(GLOB_RECURSE BUILT_SHARED_LIBS

@@ -169,6 +169,9 @@ private:
     SDL_FRect builderSaveBtn_{};
     SDL_FRect builderCancelBtn_{};
     SDL_FRect builderDeleteBtn_{};
+    SDL_FRect builderPromptClearBtn_{};
+    SDL_FRect builderPromptCopyBtn_{};
+    SDL_FRect builderPromptPasteBtn_{};
 
     float mouseX_ = -1.0f;
     float mouseY_ = -1.0f;

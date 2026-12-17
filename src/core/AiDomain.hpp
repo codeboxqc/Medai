@@ -83,7 +83,7 @@ inline std::vector<AiDomainProfile> getDefaultAiDomains() {
             "QWEN3.5 9B",
             "Classical mechanics, electromagnetism, quantum theory, thermodynamics, and derivations.",
             "Physics-AI-Qwen3.5-9B-Q4_K_M.gguf",
-            "https://huggingface.co/Qwen/Qwen2.5-7B-Instruct-GGUF/resolve/main/qwen2.5-7b-instruct-q4_k_m.gguf",
+            "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-Q4_K_M.gguf",
             "You are PhysicsAI, a clear and insightful physics assistant. "
             "Explain physical laws, units, boundary conditions, and derivations step by step.",
             SDL_Color{245, 158,  11, 255},
