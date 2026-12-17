@@ -30,7 +30,7 @@ jobs:
       matrix:
         include:
           - name: windows-x64
-            os: windows-latest
+            os: windows-2022
             archive_ext: zip
             arch: amd64
           - name: windows-arm64
