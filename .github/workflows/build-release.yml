@@ -32,6 +32,11 @@ jobs:
           - name: windows-x64
             os: windows-latest
             archive_ext: zip
+            arch: amd64
+          - name: windows-arm64
+            os: windows-latest
+            archive_ext: zip
+            arch: arm64
           - name: linux-x64
             os: ubuntu-24.04
             archive_ext: tar.gz
@@ -52,7 +57,12 @@ jobs:
           LIBINFER_TOKEN: ${{ secrets.LIBINFER_PAT != '' && secrets.LIBINFER_PAT || github.token }}
         run: |
           mkdir -p external
-          if git clone --depth 1 --recurse-submodules "https://x-access-token:${LIBINFER_TOKEN}@github.com/codeboxqc/libinfer.git" external/libinfer; then
+          if git clone --depth 1 "https://x-access-token:${LIBINFER_TOKEN}@github.com/codeboxqc/libinfer.git" external/libinfer; then
+            git -C external/libinfer submodule update --init --recursive || true
+            if [ ! -f external/libinfer/third_party/llama.cpp/CMakeLists.txt ]; then
+              rm -rf external/libinfer/third_party/llama.cpp
+              git clone --depth 1 https://github.com/ggml-org/llama.cpp.git external/libinfer/third_party/llama.cpp
+            fi
             echo "MEDAI_BACKEND_CMAKE=-DMEDAI_LIBINFER_DIR=${GITHUB_WORKSPACE}/external/libinfer" >> "$GITHUB_ENV"
           else
             echo "codeboxqc/libinfer not accessible with current token; falling back to ggml-org/llama.cpp in-memory C API"
@@ -76,15 +86,17 @@ jobs:
       - name: Setup MSVC (Windows)
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.arch || 'amd64' }}
 
-      - name: Setup Vulkan SDK (Windows)
-        if: runner.os == 'Windows'
+      - name: Setup Vulkan SDK (Windows x64)
+        if: matrix.name == 'windows-x64'
         uses: humbletim/setup-vulkan-sdk@v1
         with:
           vulkan-version: 'latest'
 
-      - name: Setup CUDA Toolkit (Windows)
-        if: runner.os == 'Windows'
+      - name: Setup CUDA Toolkit (Windows x64)
+        if: matrix.name == 'windows-x64'
         uses: Jimver/cuda-toolkit@v0.2.23
         with:
           cuda: '12.6.2'
@@ -101,11 +113,16 @@ jobs:
           mkdir -p deps_src deps_prefix
           git clone --depth 1 --branch release-3.2.x https://github.com/libsdl-org/SDL.git deps_src/SDL3 || \
             git clone --depth 1 https://github.com/libsdl-org/SDL.git deps_src/SDL3
+          SDL_EXTRA_FLAGS=""
+          if [ "${{ matrix.name }}" = "windows-arm64" ]; then
+            SDL_EXTRA_FLAGS="-DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=ARM64"
+          fi
           cmake -S deps_src/SDL3 -B deps_src/SDL3/build -GNinja \
             -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_SHARED_LIBS=ON \
             -DSDL_TESTS=OFF \
             -DSDL_EXAMPLES=OFF \
+            ${SDL_EXTRA_FLAGS} \
             -DCMAKE_INSTALL_PREFIX="${GITHUB_WORKSPACE}/deps_prefix"
           cmake --build deps_src/SDL3/build -j
           cmake --install deps_src/SDL3/build
@@ -123,6 +140,7 @@ jobs:
             -DBUILD_SHARED_LIBS=ON \
             -DSDLTTF_SAMPLES=OFF \
             ${VENDORED_FLAG} \
+            ${SDL_EXTRA_FLAGS} \
             -DCMAKE_PREFIX_PATH="${GITHUB_WORKSPACE}/deps_prefix" \
             -DCMAKE_INSTALL_PREFIX="${GITHUB_WORKSPACE}/deps_prefix"
           cmake --build deps_src/SDL3_ttf/build -j
@@ -133,8 +151,10 @@ jobs:
         shell: bash
         run: |
           EXTRA_GGML_FLAGS="-DGGML_NATIVE=OFF"
-          if [ "${RUNNER_OS}" = "Windows" ]; then
+          if [ "${{ matrix.name }}" = "windows-x64" ]; then
             EXTRA_GGML_FLAGS="${EXTRA_GGML_FLAGS} -DGGML_CPU_ALL_VARIANTS=ON -DGGML_CUDA=ON -DGGML_VULKAN=ON"
+          elif [ "${{ matrix.name }}" = "windows-arm64" ]; then
+            EXTRA_GGML_FLAGS="${EXTRA_GGML_FLAGS} -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=ARM64"
           elif [ "${{ matrix.name }}" = "linux-x64" ]; then
             EXTRA_GGML_FLAGS="${EXTRA_GGML_FLAGS} -DGGML_CPU_ALL_VARIANTS=ON -DGGML_VULKAN=ON"
           elif [ "${{ matrix.name }}" = "linux-arm64" ]; then
