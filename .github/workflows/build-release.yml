@@ -85,9 +85,12 @@ jobs:
 
       - name: Setup Vulkan SDK (Windows x64)
         if: matrix.name == 'windows-x64'
-        uses: humbletim/setup-vulkan-sdk@v1
-        with:
-          vulkan-version: 'latest'
+        shell: bash
+        run: |
+          choco install vulkan-sdk -y --no-progress
+          SDK_DIR=$(ls -d /c/VulkanSDK/* 2>/dev/null | head -n 1)
+          echo "VULKAN_SDK=${SDK_DIR}" >> "$GITHUB_ENV"
+          echo "${SDK_DIR}/Bin" >> "$GITHUB_PATH"
 
       - name: Setup CUDA Toolkit (Windows x64)
         if: matrix.name == 'windows-x64'
