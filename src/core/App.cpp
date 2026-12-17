@@ -14,6 +14,9 @@
 
 #if defined(_WIN32)
     #include <windows.h>
+    #ifdef SendMessage
+        #undef SendMessage
+    #endif
 #else
     #include <csignal>
     #include <sys/types.h>

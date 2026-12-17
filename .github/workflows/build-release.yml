@@ -70,7 +70,22 @@ jobs:
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev \
             libxi-dev libxss-dev libwayland-dev libxkbcommon-dev libdrm-dev \
             libgbm-dev libgl1-mesa-dev libegl1-mesa-dev libdbus-1-dev \
-            libfreetype-dev libharfbuzz-dev libfontconfig1-dev
+            libfreetype-dev libharfbuzz-dev libfontconfig1-dev \
+            libvulkan-dev glslc
+
+      - name: Setup Vulkan SDK (Windows)
+        if: runner.os == 'Windows'
+        uses: humbletim/setup-vulkan-sdk@v1
+        with:
+          vulkan-version: 'latest'
+          vulkan-components: 'Vulkan-Loader,Shader-Toolchain'
+
+      - name: Setup CUDA Toolkit (Windows)
+        if: runner.os == 'Windows'
+        uses: Jimver/cuda-toolkit@v0.2.23
+        with:
+          cuda: '12.6.3'
+          sub-packages: '["nvcc", "cublas", "cudart", "cuda_nvrtc"]'
 
       - name: Install Dependencies (macOS)
         if: runner.os == 'macOS'
@@ -115,10 +130,17 @@ jobs:
       - name: Configure & Build MedAI
         shell: bash
         run: |
+          EXTRA_GGML_FLAGS="-DGGML_NATIVE=OFF"
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            EXTRA_GGML_FLAGS="${EXTRA_GGML_FLAGS} -DGGML_CPU_ALL_VARIANTS=ON -DGGML_CUDA=ON -DGGML_VULKAN=ON"
+          elif [ "${RUNNER_OS}" = "Linux" ]; then
+            EXTRA_GGML_FLAGS="${EXTRA_GGML_FLAGS} -DGGML_CPU_ALL_VARIANTS=ON -DGGML_VULKAN=ON"
+          fi
           cmake -S . -B build -GNinja \
             -DCMAKE_BUILD_TYPE=Release \
             ${CMAKE_DEPS_PREFIX:-} \
-            ${MEDAI_BACKEND_CMAKE}
+            ${MEDAI_BACKEND_CMAKE} \
+            ${EXTRA_GGML_FLAGS}
           cmake --build build --config Release -j
           cmake --install build --config Release --prefix "${GITHUB_WORKSPACE}/dist/MedAI-${{ matrix.name }}"
 
@@ -128,12 +150,34 @@ jobs:
           DIST_DIR="${GITHUB_WORKSPACE}/dist/MedAI-${{ matrix.name }}"
           mkdir -p "${DIST_DIR}/models" "${DIST_DIR}/config"
           cp -f config/settings.json "${DIST_DIR}/config/settings.json"
-          cp -f models/.gitkeep "${DIST_DIR}/models/README.txt"
+          [ -f models/.gitkeep ] && cp -f models/.gitkeep "${DIST_DIR}/models/README.txt" || true
           cp -f README.md "${DIST_DIR}/README.md"
 
           if [ -d "${GITHUB_WORKSPACE}/deps_prefix" ]; then
             find "${GITHUB_WORKSPACE}/deps_prefix" \( -name "*.dll" -o -name "libSDL3*.so*" -o -name "libSDL3*.dylib" \) \
               -exec cp -P {} "${DIST_DIR}/" \; || true
+          fi
+
+          # Bundle inference & ggml shared libraries
+          find build \( -name "infer.dll" -o -name "llama.dll" -o -name "ggml*.dll" \
+            -o -name "libinfer*.so*" -o -name "libllama*.so*" -o -name "libggml*.so*" \
+            -o -name "libinfer*.dylib" -o -name "libllama*.dylib" -o -name "libggml*.dylib" \) \
+            -exec cp -P {} "${DIST_DIR}/" \; || true
+
+          # Organize GPU backends into cuda/ and vulkan/ subfolders
+          if [ -f "${DIST_DIR}/ggml-cuda.dll" ] || ls "${DIST_DIR}"/libggml-cuda.so* >/dev/null 2>&1; then
+            mkdir -p "${DIST_DIR}/cuda"
+            mv -f "${DIST_DIR}"/ggml-cuda.dll "${DIST_DIR}/cuda/" 2>/dev/null || true
+            mv -f "${DIST_DIR}"/libggml-cuda.so* "${DIST_DIR}/cuda/" 2>/dev/null || true
+            if [ "${RUNNER_OS}" = "Windows" ] && [ -n "${CUDA_PATH:-}" ]; then
+              find "${CUDA_PATH}/bin" \( -name "cudart64_*.dll" -o -name "cublas64_*.dll" -o -name "cublasLt64_*.dll" \) \
+                -exec cp -f {} "${DIST_DIR}/cuda/" \; || true
+            fi
+          fi
+          if [ -f "${DIST_DIR}/ggml-vulkan.dll" ] || ls "${DIST_DIR}"/libggml-vulkan.so* >/dev/null 2>&1; then
+            mkdir -p "${DIST_DIR}/vulkan"
+            mv -f "${DIST_DIR}"/ggml-vulkan.dll "${DIST_DIR}/vulkan/" 2>/dev/null || true
+            mv -f "${DIST_DIR}"/libggml-vulkan.so* "${DIST_DIR}/vulkan/" 2>/dev/null || true
           fi
           ls -la "${DIST_DIR}"
 
