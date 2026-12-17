@@ -1,10 +1,11 @@
 {
-  "theme": "Graphite",
   "accent_index": 0,
-  "last_model": "",
   "context_size": 4096,
   "gpu_layers": 99,
-  "threads": 6,
+  "last_model": "biomistral-ggml-model-Q4_K_M.gguf",
+  "max_tokens": 1024,
+  "show_thinking": false,
   "temperature": 0.35,
-  "max_tokens": 1024
+  "theme": "Graphite",
+  "threads": 6
 }
