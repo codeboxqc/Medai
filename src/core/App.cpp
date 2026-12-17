@@ -1728,10 +1728,28 @@ void App::render() {
     draw::fillRect(renderer_, topBar, theme_.bgSecondary);
     draw::fillRect(renderer_, {0, topBarH - 1.0f, winW, 1.0f}, theme_.border);
 
+    EngineState st = engine_.state();
+    bool modelActive = (st == EngineState::Ready || st == EngineState::Generating);
+    bool onGpu = modelActive && (engineTelem_.gpuLayersOffloaded > 0);
+    SDL_Color fluoGpu{0, 255, 163, 255};
+    SDL_Color fluoRam{255, 184, 0, 255};
+    SDL_Color ledCol = !modelActive ? theme_.textMuted : (onGpu ? fluoGpu : fluoRam);
+
     fonts_.drawText(FontRole::Title, "MedAI", pad, 10.0f * s, theme_.textPrimary);
-    SDL_FRect badge{pad + 86.0f * s, 15.0f * s, 82.0f * s, 22.0f * s};
-    draw::fillRoundedRect(renderer_, badge, 6.0f * s, theme_.accentSoft);
-    fonts_.drawText(FontRole::Small, "LOCAL AI", badge.x + 11.0f * s, badge.y + 4.0f * s, theme_.accent);
+    SDL_FRect badge{pad + 86.0f * s, 15.0f * s, 86.0f * s, 22.0f * s};
+    draw::fillRoundedRect(renderer_, badge, 6.0f * s,
+                          modelActive ? withAlpha(ledCol, 34) : theme_.accentSoft);
+    if (modelActive) {
+        draw::strokeRoundedRect(renderer_, badge, 6.0f * s, 1.0f, withAlpha(ledCol, 150));
+        float lx = badge.x + 11.0f * s;
+        float ly = badge.y + badge.h * 0.5f;
+        draw::fillCircle(renderer_, lx, ly, 6.0f * s, withAlpha(ledCol, 70), 14);
+        draw::fillCircle(renderer_, lx, ly, 3.6f * s, ledCol, 14);
+        fonts_.drawText(FontRole::Small, onGpu ? "GPU" : "RAM",
+                        badge.x + 22.0f * s, badge.y + 4.0f * s, ledCol);
+    } else {
+        fonts_.drawText(FontRole::Small, "LOCAL AI", badge.x + 11.0f * s, badge.y + 4.0f * s, theme_.accent);
+    }
 
     hubBtnRect_ = {badge.x + badge.w + 10.0f * s, (topBarH - 30.0f * s) * 0.5f, 64.0f * s, 30.0f * s};
     bool hovHub = draw::pointInRect(mouseX_, mouseY_, hubBtnRect_);
@@ -1765,7 +1783,6 @@ void App::render() {
     modelDropdown_.renderAnchor(renderer_, modelDropdownRect_, "Select GGUF Model...", theme_, fonts_, s);
     themeDropdown_.renderAnchor(renderer_, themeDropdownRect_, "Theme", theme_, fonts_, s);
 
-    EngineState st = engine_.state();
     bool loadedOrLoading = (st == EngineState::Ready || st == EngineState::Loading);
     draw::fillRoundedRect(renderer_, loadBtnRect_, 10.0f * s,
                           loadedOrLoading ? theme_.bgCard : theme_.accent);
@@ -1817,6 +1834,23 @@ void App::render() {
         float ix = infoRect.x + 14.0f * s;
         float iy = infoRect.y + 14.0f * s;
         fonts_.drawText(FontRole::Small, "LOCAL INFERENCE & SYSTEM", ix, iy, theme_.accent);
+        if (modelActive) {
+            std::string modeTxt = onGpu
+                ? ("GPU (" + std::to_string(engineTelem_.gpuLayersOffloaded) + "L)")
+                : "RAM / CPU";
+            float mtw = 0.0f, mth = 0.0f;
+            fonts_.measureText(FontRole::Small, modeTxt, mtw, mth);
+            float pillW = mtw + 24.0f * s;
+            float pillH = 20.0f * s;
+            SDL_FRect ledPill{infoRect.x + infoRect.w - 14.0f * s - pillW, iy - 2.0f * s, pillW, pillH};
+            draw::fillRoundedRect(renderer_, ledPill, 6.0f * s, withAlpha(ledCol, 32));
+            draw::strokeRoundedRect(renderer_, ledPill, 6.0f * s, 1.0f, withAlpha(ledCol, 150));
+            float lx = ledPill.x + 10.0f * s;
+            float ly = ledPill.y + pillH * 0.5f;
+            draw::fillCircle(renderer_, lx, ly, 5.5f * s, withAlpha(ledCol, 75), 14);
+            draw::fillCircle(renderer_, lx, ly, 3.3f * s, ledCol, 14);
+            fonts_.drawText(FontRole::Small, modeTxt, ledPill.x + 18.0f * s, ledPill.y + (pillH - mth) * 0.5f, ledCol);
+        }
         iy += 20.0f * s;
 
         auto meta = engine_.loadedMetadata();
