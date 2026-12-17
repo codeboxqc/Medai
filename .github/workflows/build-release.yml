@@ -157,7 +157,6 @@ jobs:
             EXTRA_GGML_FLAGS="${EXTRA_GGML_FLAGS} -DGGML_CPU_ALL_VARIANTS=ON -DGGML_CUDA=ON -DGGML_VULKAN=ON -DCMAKE_CUDA_FLAGS=-allow-unsupported-compiler"
           elif [ "${{ matrix.name }}" = "windows-arm64" ]; then
             GEN_FLAGS="-A ARM64 -T ClangCL"
-            EXTRA_GGML_FLAGS="${EXTRA_GGML_FLAGS} -DGGML_CPU_ALL_VARIANTS=ON"
           elif [ "${{ matrix.name }}" = "linux-x64" ]; then
             GEN_FLAGS="-GNinja"
             EXTRA_GGML_FLAGS="${EXTRA_GGML_FLAGS} -DGGML_CPU_ALL_VARIANTS=ON -DGGML_VULKAN=ON"
