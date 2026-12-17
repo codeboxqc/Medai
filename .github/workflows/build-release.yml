@@ -164,7 +164,7 @@ jobs:
           fi
           EXTRA_GGML_FLAGS="-DGGML_NATIVE=OFF"
           if [ "${{ matrix.name }}" = "windows-x64" ]; then
-            EXTRA_GGML_FLAGS="${EXTRA_GGML_FLAGS} -DGGML_CPU_ALL_VARIANTS=ON -DGGML_CUDA=ON -DGGML_VULKAN=ON"
+            EXTRA_GGML_FLAGS="${EXTRA_GGML_FLAGS} -DGGML_CPU_ALL_VARIANTS=ON -DGGML_CUDA=ON -DGGML_VULKAN=ON -DCMAKE_CUDA_FLAGS=-allow-unsupported-compiler"
           elif [ "${{ matrix.name }}" = "windows-arm64" ]; then
             EXTRA_GGML_FLAGS="${EXTRA_GGML_FLAGS} -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=ARM64"
           elif [ "${{ matrix.name }}" = "linux-x64" ]; then
