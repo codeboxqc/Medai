@@ -648,8 +648,7 @@ void App::saveRoomFromBuilder() {
     const auto& presets = getAccentPresets();
     SDL_Color acc = presets[std::clamp(builder_.accentIdx, 0, 5)].primary;
 
-    if (builder_.editingDomainIdx >= 0 && builder_.editingDomainIdx < static_cast<int>(domains_.size()) &&
-        domains_[static_cast<size_t>(builder_.editingDomainIdx)].isCustom) {
+    if (builder_.editingDomainIdx >= 0 && builder_.editingDomainIdx < static_cast<int>(domains_.size())) {
         auto& d = domains_[static_cast<size_t>(builder_.editingDomainIdx)];
         d.title = title;
         d.badge = badge;
@@ -1336,6 +1335,10 @@ void App::handleEvent(const SDL_Event& ev) {
             showSettings_ = !showSettings_;
             return;
         }
+        if (draw::pointInRect(mx, my, promptBtnRect_)) {
+            openRoomBuilder(activeDomainIdx_);
+            return;
+        }
         if (showSettings_) {
             float s = displayScale_;
             int w = 0, h = 0;
@@ -1618,6 +1621,7 @@ void App::update(float dt) {
                     draw::pointInRect(mouseX_, mouseY_, fileBtnRect_) ||
                     draw::pointInRect(mouseX_, mouseY_, exportBtnRect_) ||
                     draw::pointInRect(mouseX_, mouseY_, settingsBtnRect_) ||
+                    draw::pointInRect(mouseX_, mouseY_, promptBtnRect_) ||
                     draw::pointInRect(mouseX_, mouseY_, clearBtnRect_) ||
                     draw::pointInRect(mouseX_, mouseY_, threadsBtnRect_) ||
                     draw::pointInRect(mouseX_, mouseY_, newThreadBtnRect_) ||
@@ -1720,6 +1724,7 @@ void App::render() {
 
     placeBtn(clearBtnRect_,    54.0f * s);
     placeBtn(settingsBtnRect_, 44.0f * s);
+    placeBtn(promptBtnRect_, 58.0f * s);
     placeBtn(hwBtnRect_,       42.0f * s);
     placeBtn(exportBtnRect_,   48.0f * s);
     placeBtn(fileBtnRect_,     48.0f * s);
@@ -1765,6 +1770,7 @@ void App::render() {
     drawSubBtn(exportBtnRect_,   "Exp");
     drawSubBtn(hwBtnRect_,       "Hw");
     drawSubBtn(settingsBtnRect_, "Cfg");
+    drawSubBtn(promptBtnRect_, "Prompt");
     drawSubBtn(clearBtnRect_,    "Clear");
 
     // 2. Responsive Main Split (Sidebar Specialist + Telemetry | Toolbar + Chat + Composer)
@@ -2124,8 +2130,8 @@ void App::renderRoomBuilderOverlay(float winW, float winH) {
     float s = displayScale_;
     draw::fillRect(renderer_, {0, 0, winW, winH}, SDL_Color{0, 0, 0, 150});
 
-    float boxW = std::min(winW - 40.0f * s, 680.0f * s);
-    float boxH = std::min(winH - 36.0f * s, 610.0f * s);
+    float boxW = std::min(winW - 40.0f * s, 760.0f * s);
+    float boxH = std::min(winH - 36.0f * s, 740.0f * s);
     float bx = (winW - boxW) * 0.5f;
     float by = (winH - boxH) * 0.5f;
     builderBoxRect_ = {bx, by, boxW, boxH};
@@ -2168,7 +2174,8 @@ void App::renderRoomBuilderOverlay(float winW, float winH) {
                         (builder_.activeField == i) ? acc : theme_.textSecondary);
         fy += 17.0f * s;
 
-        float fh = (i == 5) ? 62.0f * s : 30.0f * s;
+        float promptH = std::max(90.0f * s, (by + boxH - 96.0f * s) - (by + 68.0f * s + 5 * (17.0f * s + 30.0f * s + 10.0f * s) + 17.0f * s + 10.0f * s));
+        float fh = (i == 5) ? promptH : 30.0f * s;
         float fw = (i == 3) ? (innerW - 196.0f * s) : innerW;
         builderFieldRects_[i] = {bx + 22.0f * s, fy, fw, fh};
 
@@ -2193,10 +2200,13 @@ void App::renderRoomBuilderOverlay(float winW, float winH) {
             std::string disp = val + ((active && std::fmod(animTime_, 1.0f) < 0.6f) ? "|" : "");
             if (i == 5) {
                 auto lines = fonts_.wrapText(FontRole::Small, disp, fw - 20.0f * s);
+                float lh = fonts_.lineHeight(FontRole::Small);
+                size_t maxVisible = static_cast<size_t>(std::max(1.0f, (fh - 10.0f * s) / lh));
+                size_t startIdx = (lines.size() > maxVisible) ? (lines.size() - maxVisible) : 0;
                 float ly = builderFieldRects_[i].y + 5.0f * s;
-                for (size_t k = 0; k < lines.size() && k < 3; ++k) {
+                for (size_t k = startIdx; k < lines.size(); ++k) {
                     fonts_.drawText(FontRole::Small, lines[k].text, builderFieldRects_[i].x + 10.0f * s, ly, theme_.textPrimary);
-                    ly += fonts_.lineHeight(FontRole::Small);
+                    ly += lh;
                 }
             } else {
                 fonts_.drawText(FontRole::Body, disp,

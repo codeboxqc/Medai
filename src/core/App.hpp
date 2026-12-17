@@ -137,6 +137,7 @@ private:
     SDL_FRect fileBtnRect_{};
     SDL_FRect exportBtnRect_{};
     SDL_FRect settingsBtnRect_{};
+    SDL_FRect promptBtnRect_{};
     SDL_FRect hwBtnRect_{};
     SDL_FRect hubBtnRect_{};
     SDL_FRect cancelLoadBtnRect_{};
